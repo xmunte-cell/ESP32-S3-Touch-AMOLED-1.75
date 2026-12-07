@@ -582,7 +582,25 @@ esp_err_t handleTest(httpd_req_t *req)
     std::string b;
     if (status == 200) {
         bool has_model = resp.find("\"" + s.model + "\"") != std::string::npos;
+        std::string fixed_model;
+        if (!has_model && !s.model.empty()) {
+            // Same id with other capitals ("Jarvis" vs "jarvis"): use the server's.
+            std::string lresp = resp;
+            std::string lmodel = "\"" + s.model + "\"";
+            for (auto &ch : lresp) ch = (char)tolower((unsigned char)ch);
+            for (auto &ch : lmodel) ch = (char)tolower((unsigned char)ch);
+            size_t pos = lresp.find(lmodel);
+            if (pos != std::string::npos) {
+                fixed_model = resp.substr(pos + 1, s.model.size());
+                saveField("model", fixed_model);
+                s.model = fixed_model;
+                has_model = true;
+            }
+        }
         b = "<p class=ok>Connexió correcta amb Open WebUI.</p>";
+        if (!fixed_model.empty()) {
+            b += "<p class=ok>He corregit les majúscules del model: ara és <b>" + htmlEscape(fixed_model) + "</b>.</p>";
+        }
         b += has_model ? "<p class=ok>El model <b>" + htmlEscape(s.model) + "</b> hi és.</p>"
                        : "<p class=err>No trobo el model <b>" + htmlEscape(s.model) +
                              "</b> a la llista. Revisa'n el nom.</p>";

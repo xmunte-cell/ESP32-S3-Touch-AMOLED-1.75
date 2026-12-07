@@ -223,6 +223,37 @@ def main():
                      f"        \"Install {jv_app} failed\"\n"
                      "    );\n", "")
 
+    # Wake word: more sensitive WakeNet mode, and a log line every 10 s while
+    # it listens (audio level reaching the AFE) so a silent mic shows up.
+    patch(ap, "    config->wakenet_model_name = wakenet_model;\n",
+          "    config->wakenet_model_name = wakenet_model;\n"
+          "    config->wakenet_mode = DET_MODE_95;  // Jarvis: more sensitive\n")
+    patch(ap, "    cacheWakeWordPcm(result);\n    if (result->wakeup_state != WAKENET_DETECTED) {\n",
+          "    cacheWakeWordPcm(result);\n"
+          "    {\n"
+          "        static uint32_t jv_frames = 0;\n"
+          "        static float jv_peak_db = -200.0f;\n"
+          "        static TickType_t jv_last = 0;\n"
+          "        jv_frames++;\n"
+          "        if (result->data_volume > jv_peak_db) {\n"
+          "            jv_peak_db = result->data_volume;\n"
+          "        }\n"
+          "        if (xTaskGetTickCount() - jv_last > pdMS_TO_TICKS(10000)) {\n"
+          "            ESP_LOGI(TAG, \"WakeNet %s listening: %lu frames, peak %.1f dB\",\n"
+          "                     wakenet_model_name_.c_str(), (unsigned long)jv_frames, jv_peak_db);\n"
+          "            jv_last = xTaskGetTickCount();\n"
+          "            jv_frames = 0;\n"
+          "            jv_peak_db = -200.0f;\n"
+          "        }\n"
+          "    }\n"
+          "    if (result->wakeup_state != WAKENET_DETECTED) {\n")
+    patch(ap, "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n",
+          "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n"
+          "        ESP_LOGI(TAG, \"Wake word ON\");  // Jarvis\n")
+    patch(ap, "        xEventGroupClearBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n        afe_iface_->disable_wakenet(afe_data_);\n    }\n\n    if (!enable) {\n",
+          "        xEventGroupClearBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n        afe_iface_->disable_wakenet(afe_data_);\n"
+          "        ESP_LOGI(TAG, \"Wake word OFF\");  // Jarvis\n    }\n\n    if (!enable) {\n")
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
