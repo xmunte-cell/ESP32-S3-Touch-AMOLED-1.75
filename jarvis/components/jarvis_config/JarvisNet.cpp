@@ -51,6 +51,10 @@ std::string httpFailReason(esp_http_client_handle_t client, esp_err_t open_err, 
         }
         snprintf(code, sizeof(code), "-%x", (unsigned)(-tls_code));
         return std::string("error TLS ") + code;
+    case ESP_ERR_MBEDTLS_SSL_WRITE_FAILED:
+    case ESP_ERR_MBEDTLS_SSL_READ_FAILED:
+        snprintf(code, sizeof(code), "-%x", (unsigned)(-tls_code));
+        return std::string("connexió tallada enviant/rebent (") + code + ")";
     case ESP_ERR_MBEDTLS_SSL_SETUP_FAILED:
     case ESP_ERR_MBEDTLS_CTR_DRBG_SEED_FAILED:
     case ESP_ERR_MBEDTLS_SSL_CONFIG_DEFAULTS_FAILED:

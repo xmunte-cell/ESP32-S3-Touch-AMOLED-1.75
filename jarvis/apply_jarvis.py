@@ -154,6 +154,14 @@ def main():
           "                send_ret = protocol->sendAudio(\n"
           "                    reinterpret_cast<const uint8_t *>(frame.samples),\n")
 
+    # Let IDLE0 run between audio reads (AFE feed at priority 8 on CPU0 kept
+    # tripping the task watchdog while listening). The I2S DMA buffers more.
+    patch(app, "    while (_audio_tasks_running.load()) {\n"
+               "        if (_input_resampler_reset_requested.exchange(false)) {\n",
+          "    while (_audio_tasks_running.load()) {\n"
+          "        vTaskDelay(1);  // Jarvis: yield to IDLE0\n"
+          "        if (_input_resampler_reset_requested.exchange(false)) {\n")
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
