@@ -17,7 +17,7 @@ on:
         default: "jarvis"
 
 permissions:
-  contents: read
+  contents: write  # publish the .bin files as a public release
 
 concurrency:
   group: build-jarvis-${{ github.ref }}
@@ -58,3 +58,20 @@ jobs:
             jarvis-aichats-full.bin
             jarvis-app-0x200000.bin
           retention-days: 30
+      # Public download without a GitHub login: release "jarvis-latest".
+      - name: Publish release jarvis-latest
+        if: github.ref == 'refs/heads/jarvis'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: jarvis-latest
+          name: Jarvis (darrera compilació)
+          prerelease: true
+          make_latest: false
+          target_commitish: ${{ github.sha }}
+          body: |
+            Darrera compilació del firmware Jarvis (commit ${{ github.sha }}).
+            Actualitzar conservant la configuració: grava només jarvis-app-0x200000.bin a 0x200000.
+            jarvis-aichats-full.bin (a 0x0) ho esborra tot.
+          files: |
+            jarvis-aichats-full.bin
+            jarvis-app-0x200000.bin
