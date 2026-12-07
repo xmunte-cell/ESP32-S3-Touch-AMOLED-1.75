@@ -15,6 +15,10 @@ on:
         description: "Paraula d'activació: jarvis, hiesp, alexa o nihaoxiaozhi"
         required: false
         default: "jarvis"
+      release_tag:
+        description: "Publica també a aquesta release (p. ex. jarvis-anterior). Buit = només jarvis-latest des de la branca jarvis"
+        required: false
+        default: ""
 
 permissions:
   contents: write  # publish the .bin files as a public release
@@ -60,11 +64,11 @@ jobs:
           retention-days: 30
       # Public download without a GitHub login: release "jarvis-latest".
       - name: Publish release jarvis-latest
-        if: github.ref == 'refs/heads/jarvis'
+        if: github.ref == 'refs/heads/jarvis' || github.event.inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: jarvis-latest
-          name: Jarvis (darrera compilació)
+          tag_name: ${{ github.event.inputs.release_tag || 'jarvis-latest' }}
+          name: Jarvis (${{ github.event.inputs.release_tag || 'darrera compilació' }})
           prerelease: true
           make_latest: false
           target_commitish: ${{ github.sha }}
