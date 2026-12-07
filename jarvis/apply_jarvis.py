@@ -239,22 +239,40 @@ def main():
     patch(ap, "    cacheWakeWordPcm(result);\n    if (result->wakeup_state != WAKENET_DETECTED) {\n",
           "    cacheWakeWordPcm(result);\n"
           "    {\n"
+          "        // Jarvis diagnostics: real peaks (dBFS) of the mic input and of\n"
+          "        // what the AFE hands to WakeNet, every 10 s.\n"
           "        static uint32_t jv_frames = 0;\n"
-          "        static float jv_peak_db = -200.0f;\n"
+          "        static int jv_out_peak = 0;\n"
           "        static TickType_t jv_last = 0;\n"
           "        jv_frames++;\n"
-          "        if (result->data_volume > jv_peak_db) {\n"
-          "            jv_peak_db = result->data_volume;\n"
+          "        const size_t jv_n = result->data ? (size_t)result->data_size / sizeof(int16_t) : 0;\n"
+          "        for (size_t i = 0; i < jv_n; i++) {\n"
+          "            int v = result->data[i] < 0 ? -(int)result->data[i] : result->data[i];\n"
+          "            if (v > jv_out_peak) jv_out_peak = v;\n"
           "        }\n"
           "        if (xTaskGetTickCount() - jv_last > pdMS_TO_TICKS(10000)) {\n"
-          "            ESP_LOGI(TAG, \"WakeNet %s listening: %lu frames, peak %.1f dB\",\n"
-          "                     wakenet_model_name_.c_str(), (unsigned long)jv_frames, jv_peak_db);\n"
+          "            auto db = [](int p) { return p > 0 ? 20.0f * log10f((float)p / 32768.0f) : -99.0f; };\n"
+          "            ESP_LOGI(TAG, \"WakeNet %s: %lu frames, peak in mic1 %.0f mic2 %.0f ref %.0f dBFS, to WakeNet %.0f dBFS\",\n"
+          "                     wakenet_model_name_.c_str(), (unsigned long)jv_frames,\n"
+          "                     db(jv_in_peak[0]), db(jv_in_peak[1]), db(jv_in_peak[2]), db(jv_out_peak));\n"
           "            jv_last = xTaskGetTickCount();\n"
           "            jv_frames = 0;\n"
-          "            jv_peak_db = -200.0f;\n"
+          "            jv_out_peak = 0;\n"
+          "            jv_in_peak[0] = jv_in_peak[1] = jv_in_peak[2] = 0;\n"
           "        }\n"
           "    }\n"
           "    if (result->wakeup_state != WAKENET_DETECTED) {\n")
+    patch(ap, "    const size_t sample_count = frame_count * INPUT_CHANNELS;\n",
+          "    const size_t sample_count = frame_count * INPUT_CHANNELS;\n"
+          "    for (size_t i = 0; i < sample_count; i++) {  // Jarvis diagnostics\n"
+          "        int v = interleaved_pcm[i] < 0 ? -(int)interleaved_pcm[i] : interleaved_pcm[i];\n"
+          "        int c = (int)(i % INPUT_CHANNELS);\n"
+          "        if (c < 3 && v > jv_in_peak[c]) jv_in_peak[c] = v;\n"
+          "    }\n")
+    patch(ap, "constexpr char TAG[] = \"XiaozhiAudio\";\n",
+          "constexpr char TAG[] = \"XiaozhiAudio\";\n"
+          "volatile int jv_in_peak[3] = {0, 0, 0};  // Jarvis diagnostics\n")
+    patch(ap, "#include <algorithm>\n", "#include <algorithm>\n#include <math.h>\n")
     patch(ap, "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n",
           "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n"
           "        ESP_LOGI(TAG, \"Wake word ON\");  // Jarvis\n")
