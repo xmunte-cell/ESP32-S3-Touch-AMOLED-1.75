@@ -24,7 +24,7 @@ permissions:
   contents: write  # publish the .bin files as a public release
 
 concurrency:
-  group: build-jarvis-${{ github.ref }}
+  group: build-jarvis-${{ github.ref }}-${{ github.event.inputs.release_tag || 'latest' }}
   cancel-in-progress: true
 
 jobs:
