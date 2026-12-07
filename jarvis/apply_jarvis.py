@@ -233,6 +233,11 @@ def main():
 
     # Wake word: more sensitive WakeNet mode, and a log line every 10 s while
     # it listens (audio level reaching the AFE) so a silent mic shows up.
+    # AFE type SR (speech recognition) instead of FD (full duplex): FD adds
+    # nonlinear noise suppression that distorts what WakeNet hears; it got the
+    # voice at a good level (-21 dBFS) and still never fired.
+    patch(ap, "afe_config_init(AFE_INPUT_FORMAT, models_, AFE_TYPE_FD, AFE_MODE_LOW_COST);",
+          "afe_config_init(AFE_INPUT_FORMAT, models_, AFE_TYPE_SR, AFE_MODE_LOW_COST);  // Jarvis")
     patch(ap, "    config->wakenet_model_name = wakenet_model;\n",
           "    config->wakenet_model_name = wakenet_model;\n"
           "    config->wakenet_mode = DET_MODE_95;  // Jarvis: more sensitive\n")
