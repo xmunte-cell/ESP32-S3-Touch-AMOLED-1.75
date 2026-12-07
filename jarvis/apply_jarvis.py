@@ -215,13 +215,21 @@ def main():
           "        return true;  // Jarvis: no ready chime\n"
           "    }\n")
 
-    # User OK'd (2026-12-07): drop Gallery and VideoPlayer to save memory.
+    # User OK'd (2026-12-07): keep only AIChats (Jarvis), Agenda and Settings
+    # to save memory.
     mainf = fw / "main" / "main.cpp"
-    for jv_app in ("Gallery", "VideoPlayer"):
+    for jv_cls, jv_app in (("Gallery", "Gallery"), ("VideoPlayer", "VideoPlayer"),
+                           ("Calculator", "Calculator"), ("Drawpanel", "DrawPanel"),
+                           ("SpecAnalyzer", "SpecAnalyzer"), ("MusicPlayer", "MusicPlayer"),
+                           ("Recorder", "Recorder")):
         patch(mainf, "    ESP_UTILS_CHECK_FALSE_EXIT(\n"
-                     f"        install_app(apps::{jv_app}::requestInstance(), \"{jv_app}\"),\n"
+                     f"        install_app(apps::{jv_cls}::requestInstance(), \"{jv_app}\"),\n"
                      f"        \"Install {jv_app} failed\"\n"
                      "    );\n", "")
+    # Registry apps (ButtonTest, Gravitysphere, Crosshair): not installed.
+    patch(mainf, "    for (auto &[name, app] : registry_apps) {\n",
+          "    for (auto &[name, app] : registry_apps) {\n"
+          "        if (!name.empty()) {\n            continue;  // Jarvis: not installed\n        }\n")
 
     # Wake word: more sensitive WakeNet mode, and a log line every 10 s while
     # it listens (audio level reaching the AFE) so a silent mic shows up.

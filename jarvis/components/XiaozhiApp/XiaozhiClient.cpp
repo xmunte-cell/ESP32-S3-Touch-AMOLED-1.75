@@ -37,6 +37,7 @@
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -724,7 +725,54 @@ private:
             return false;
         }
 
-        // --- encode to Opus 16 kHz / 60 ms and hand over packet by packet ---
+        // The Opus encoder needs a big stack (the app gives its own encoder
+        // 40 KB). This task's stack is small and internal, and it overflowed
+        // (reboot right after the answer). Encode in a helper task whose stack
+        // lives in PSRAM; it never touches flash.
+        EncodeJob job;
+        job.self = this;
+        job.pcm = pcm;
+        job.pcm_bytes = pcm_bytes;
+        job.rate = rate;
+        job.channels = channels;
+        job.done = xSemaphoreCreateBinary();
+        if (!job.done) {
+            return false;
+        }
+        if (xTaskCreatePinnedToCoreWithCaps(encodeTaskEntry, "jarvis_tts", 48 * 1024, &job, 4, nullptr, 1,
+                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+            ESP_LOGE(TAG, "Could not create the TTS encoder task");
+            vSemaphoreDelete(job.done);
+            return false;
+        }
+        xSemaphoreTake(job.done, portMAX_DELAY);
+        vSemaphoreDelete(job.done);
+        // let the last packets play out
+        vTaskDelay(pdMS_TO_TICKS(300));
+        return job.any;
+    }
+
+    struct EncodeJob {
+        Impl *self = nullptr;
+        const uint8_t *pcm = nullptr;
+        size_t pcm_bytes = 0;
+        int rate = 0;
+        int channels = 1;
+        bool any = false;
+        SemaphoreHandle_t done = nullptr;
+    };
+
+    static void encodeTaskEntry(void *arg)
+    {
+        auto *job = static_cast<EncodeJob *>(arg);
+        job->any = job->self->encodeAndPlay(job->pcm, job->pcm_bytes, job->rate, job->channels);
+        xSemaphoreGive(job->done);
+        vTaskDeleteWithCaps(nullptr);
+    }
+
+    // Opus 16 kHz / 60 ms, handed to the app's playback packet by packet.
+    bool encodeAndPlay(const uint8_t *pcm, size_t pcm_bytes, int rate, int channels)
+    {
         esp_opus_enc_config_t enc = ESP_OPUS_ENC_CONFIG_DEFAULT();
         enc.sample_rate = UPLINK_RATE;
         enc.channel = ESP_AUDIO_MONO;
@@ -744,7 +792,7 @@ private:
             if (encoder) {
                 esp_opus_enc_close(encoder);
             }
-            ESP_LOGE(TAG, "Opus encoder open failed");
+            ESP_LOGE(TAG, "Opus encoder open failed (in %d)", in_size);
             return false;
         }
         std::vector<uint8_t> packet(out_size > 0 ? out_size : 1500);
@@ -799,8 +847,7 @@ private:
             }
         }
         esp_opus_enc_close(encoder);
-        // let the last packets play out
-        vTaskDelay(pdMS_TO_TICKS(300));
+        ESP_LOGI(TAG, "TTS played: %d frames", sent);
         return any;
     }
 
