@@ -162,6 +162,67 @@ def main():
           "        vTaskDelay(1);  // Jarvis: yield to IDLE0\n"
           "        if (_input_resampler_reset_requested.exchange(false)) {\n")
 
+    # Internal RAM is tight (~25 KB free). The AFE and mic-input tasks never
+    # touch flash, so their stacks can live in PSRAM.
+    ap = comp / "XiaozhiApp" / "XiaozhiAudioProcessor.cpp"
+    patch(ap, "    BaseType_t created = xTaskCreate(\n"
+              "        processingTaskEntry,\n"
+              "        \"xiaozhi_afe\",\n"
+              "        PROCESS_TASK_STACK_SIZE,\n"
+              "        this,\n"
+              "        PROCESS_TASK_PRIORITY,\n"
+              "        &processing_task_\n"
+              "    );\n",
+          "    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(  // Jarvis: PSRAM stack\n"
+          "        processingTaskEntry,\n"
+          "        \"xiaozhi_afe\",\n"
+          "        PROCESS_TASK_STACK_SIZE,\n"
+          "        this,\n"
+          "        PROCESS_TASK_PRIORITY,\n"
+          "        &processing_task_,\n"
+          "        tskNO_AFFINITY,\n"
+          "        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT\n"
+          "    );\n")
+    patch(ap, "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);\n",
+          "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDeleteWithCaps(nullptr);\n")
+    patch(app, "    if (xTaskCreatePinnedToCore(\n"
+               "            inputTaskEntry,\n"
+               "            \"xiaozhi_input\",\n"
+               "            INPUT_TASK_STACK_SIZE,\n"
+               "            this,\n"
+               "            8,\n"
+               "            &_input_task,\n"
+               "            0\n"
+               "        ) != pdPASS) {\n",
+          "    if (xTaskCreatePinnedToCoreWithCaps(  // Jarvis: PSRAM stack\n"
+          "            inputTaskEntry,\n"
+          "            \"xiaozhi_input\",\n"
+          "            INPUT_TASK_STACK_SIZE,\n"
+          "            this,\n"
+          "            8,\n"
+          "            &_input_task,\n"
+          "            0,\n"
+          "            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT\n"
+          "        ) != pdPASS) {\n")
+    patch(app, "        _input_task_running.store(false);\n        vTaskDelete(nullptr);\n        return;\n",
+          "        _input_task_running.store(false);\n        vTaskDeleteWithCaps(nullptr);\n        return;\n")
+    patch(app, "    free(device_tdm);\n    _input_task_running.store(false);\n    vTaskDelete(nullptr);\n}\n",
+          "    free(device_tdm);\n    _input_task_running.store(false);\n    vTaskDeleteWithCaps(nullptr);\n}\n")
+    # No Xiaozhi "ready" chime: its player needs a 24 KB internal stack.
+    patch(app, "bool XiaozhiApp::playReadyPromptOnce()\n{\n",
+          "bool XiaozhiApp::playReadyPromptOnce()\n{\n"
+          "    if (_ready_prompt_played.exchange(true) || true) {\n"
+          "        return true;  // Jarvis: no ready chime\n"
+          "    }\n")
+
+    # User OK'd (2026-12-07): drop Gallery and VideoPlayer to save memory.
+    mainf = fw / "main" / "main.cpp"
+    for jv_app in ("Gallery", "VideoPlayer"):
+        patch(mainf, "    ESP_UTILS_CHECK_FALSE_EXIT(\n"
+                     f"        install_app(apps::{jv_app}::requestInstance(), \"{jv_app}\"),\n"
+                     f"        \"Install {jv_app} failed\"\n"
+                     "    );\n", "")
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
