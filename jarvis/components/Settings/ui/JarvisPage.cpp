@@ -65,7 +65,7 @@ namespace esp_brookesia::apps
     {
         static const Field fields[FIELD_COUNT] = {
             {"name", "Assistant name (wake word stays Jarvis)", false},
-            {"url", "Open WebUI server (http://IP:port)", false},
+            {"url", "Open WebUI server (https://...)", false},
             {"key", "API key (sk-...)", true},
             {"model", "Model", false},
             {"lang", "Whisper language", false},

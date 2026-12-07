@@ -7,6 +7,7 @@
 #include "JarvisNet.hpp"
 
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,6 +80,55 @@ void trimSlash(std::string &s)
     while (!s.empty() && s.front() == ' ') {
         s.erase(0, 1);
     }
+}
+
+// Cleans up a typed Open WebUI address: no spaces, ',' -> '.', lower-case
+// host, https:// when no scheme is given or when a public name (no port, not
+// an IP) was typed with http://, no trailing slash or "/api".
+std::string normalizeUrl(const std::string &in)
+{
+    std::string s;
+    for (char ch : in) {
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+            continue;
+        }
+        s += (ch == ',') ? '.' : ch;
+    }
+    if (s.empty()) {
+        return s;
+    }
+    std::string scheme = "https";
+    size_t p = s.find("://");
+    if (p != std::string::npos) {
+        scheme = s.substr(0, p);
+        for (auto &ch : scheme) {
+            ch = (char)tolower((unsigned char)ch);
+        }
+        s.erase(0, p + 3);
+    }
+    size_t slash = s.find('/');
+    std::string host = s.substr(0, slash);
+    std::string path = slash == std::string::npos ? "" : s.substr(slash);
+    for (auto &ch : host) {
+        ch = (char)tolower((unsigned char)ch);
+    }
+    while (!path.empty() && path.back() == '/') {
+        path.pop_back();
+    }
+    if (path.size() >= 4 && path.compare(path.size() - 4, 4, "/api") == 0) {
+        path.erase(path.size() - 4);
+    }
+    bool has_port = host.find(':') != std::string::npos;
+    bool is_ip = !host.empty() && host.find_first_not_of("0123456789.") == std::string::npos;
+    bool public_name = !has_port && !is_ip && host.find('.') != std::string::npos &&
+                       host.find(".local") == std::string::npos;
+    if (scheme != "http" && scheme != "https") {
+        scheme = "https";
+    }
+    if (scheme == "http" && public_name) {
+        scheme = "https";  // public servers (Cloudflare) answer http with a redirect
+    }
+    return scheme + "://" + host + path;
 }
 
 std::string htmlEscape(const std::string &in)
@@ -168,7 +218,7 @@ esp_err_t handleRoot(httpd_req_t *req)
     std::string b;
     b += "<p>Configuració de la connexió amb Open WebUI.</p>";
     b += "<form method=post action=/save>";
-    b += "<label>Adreça d'Open WebUI</label><input name=url placeholder='http://192.168.131.41:3000' value=\"";
+    b += "<label>Adreça d'Open WebUI</label><input name=url placeholder='https://servidor.exemple.cat' value=\"";
     b += htmlEscape(s.url);
     b += "\"><small>Amb http:// i el port, sense barra final.</small>";
     b += "<label>Clau API</label><input name=key type=password autocomplete=off placeholder='";
@@ -458,7 +508,7 @@ esp_err_t handleSave(httpd_req_t *req)
         }
     }
     trimSlash(ics);
-    trimSlash(url);
+    url = normalizeUrl(url);
     trimSlash(key);
 
     {
@@ -490,7 +540,8 @@ esp_err_t handleSave(httpd_req_t *req)
         agenda::requestSync();
     }
     return sendPage(req,
-                    "<p class=ok>Desat. Torna a l'app AIChats de la placa: es connectarà "
+                    "<p class=ok>Desat. Adreça: <b>" + htmlEscape(url) + "</b></p>"
+                    "<p class=ok>Torna a l'app AIChats de la placa: es connectarà "
                     "en uns segons.</p><p><a href=/>Tornar</a> &middot; <a href=/test>Provar la connexió</a></p>");
 }
 
@@ -555,7 +606,7 @@ Settings load()
     Settings s;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
-        s.url = nvsGet(h, "url");
+        s.url = normalizeUrl(nvsGet(h, "url"));
         s.api_key = nvsGet(h, "key");
         s.model = nvsGet(h, "model");
         s.language = nvsGet(h, "lang");
@@ -581,6 +632,9 @@ bool saveField(const char *field, const std::string &value)
     if (strcmp(field, "url") == 0 || strcmp(field, "key") == 0 || strcmp(field, "ics") == 0 ||
             strcmp(field, "eap_user") == 0 || strcmp(field, "name") == 0) {
         trimSlash(v);
+    }
+    if (strcmp(field, "url") == 0) {
+        v = normalizeUrl(v);
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     nvs_handle_t h;

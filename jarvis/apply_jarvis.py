@@ -141,6 +141,19 @@ def main():
           "bool XiaozhiApp::announceActivation(bool force)\n{\n"
           "    if (force || !force) {\n        return false;  // Jarvis: no spoken activation code\n    }\n")
 
+    # Raw PCM uplink: the Jarvis client wants PCM anyway, so skip the Opus
+    # encoder (and the client's decoder). Both ran on CPU0 next to the wake
+    # word and starved IDLE0 (task watchdog) and overflowed the PCM queue.
+    patch(app, "        if (esp_opus_enc_process(_opus_encoder, &input, &output) !=\n"
+               "                ESP_AUDIO_ERR_OK || output.encoded_bytes <= 0) {\n",
+          "        (void)input;\n"
+          "        output.encoded_bytes = static_cast<int>(sizeof(frame.samples));  // Jarvis: raw PCM\n"
+          "        if (output.encoded_bytes <= 0) {\n")
+    patch(app, "                send_ret = protocol->sendAudio(\n"
+               "                    encoded,\n",
+          "                send_ret = protocol->sendAudio(\n"
+          "                    reinterpret_cast<const uint8_t *>(frame.samples),\n")
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
@@ -331,6 +344,8 @@ def main():
                 "\n# Jarvis: HTTPS (public Open WebUI) buffers in PSRAM; the wake word\n"
                 "# and the screen leave too little internal RAM for a TLS handshake.\n"
                 "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\n"
+                "# Wi-Fi/LwIP buffers in PSRAM too: internal RAM was down to ~29 KB.\n"
+                "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y\n"
                 "# CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC is not set\n")
     print("Jarvis patch applied.")
 

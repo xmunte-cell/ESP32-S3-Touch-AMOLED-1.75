@@ -335,24 +335,16 @@ public:
     bool isConnected() const { return _connected; }
     bool isAudioChannelOpen() const { return _channel_open; }
 
+    // The app hands over raw 16 kHz mono PCM (60 ms frames): no Opus
+    // encode/decode round trip, which kept CPU0 too busy while listening.
     esp_err_t sendAudio(const uint8_t *data, size_t len)
     {
-        if (!_listening || !data || len == 0 || !_decoder) {
+        if (!_listening || !data || len < 2) {
             return ESP_OK;
         }
-        int16_t pcm[FRAME_SAMPLES * 2];
-        esp_audio_dec_in_raw_t in = {};
-        in.buffer = const_cast<uint8_t *>(data);
-        in.len = len;
-        in.frame_recover = ESP_AUDIO_DEC_RECOVERY_NONE;
-        esp_audio_dec_out_frame_t out = {};
-        out.buffer = reinterpret_cast<uint8_t *>(pcm);
-        out.len = sizeof(pcm);
-        esp_audio_dec_info_t info = {};
-        if (esp_opus_dec_decode(_decoder, &in, &out, &info) != ESP_AUDIO_ERR_OK || out.decoded_size == 0) {
-            return ESP_OK;  // a bad packet is not fatal
-        }
-        size_t bytes = out.decoded_size;
+        const int16_t *pcm = reinterpret_cast<const int16_t *>(data);
+        const size_t decoded_size = len & ~static_cast<size_t>(1);
+        size_t bytes = decoded_size;
         if (_pcm_len + bytes > MAX_PCM_BYTES) {
             bytes = MAX_PCM_BYTES - _pcm_len;
         }
@@ -360,7 +352,7 @@ public:
         _pcm_len += bytes;
 
         // Simple end-of-speech detection
-        size_t samples = out.decoded_size / 2;
+        size_t samples = decoded_size / 2;
         double acc = 0;
         for (size_t i = 0; i < samples; i++) {
             acc += (double)pcm[i] * pcm[i];
