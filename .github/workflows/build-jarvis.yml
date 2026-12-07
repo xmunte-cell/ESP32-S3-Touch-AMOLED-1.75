@@ -55,12 +55,17 @@ jobs:
           # App only (flash at 0x200000): keeps the settings saved on the board.
           grep -q "^0x200000 esp32-s3-touch-amoled-brookesia.bin" flash_args
           cp esp32-s3-touch-amoled-brookesia.bin "$GITHUB_WORKSPACE/jarvis-app-0x200000.bin"
+          # Wake-word model (flash at its address to change the wake word without erasing settings).
+          grep srmodels flash_args
+          MODEL_ADDR=$(grep srmodels flash_args | awk '{print $1}')
+          cp srmodels/srmodels.bin "$GITHUB_WORKSPACE/srmodels-$WAKE_WORD-$MODEL_ADDR.bin"
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-aichats-firmware
           path: |
             jarvis-aichats-full.bin
             jarvis-app-0x200000.bin
+            srmodels-*.bin
           retention-days: 30
       # Public download without a GitHub login: release "jarvis-latest".
       - name: Publish release jarvis-latest
@@ -79,3 +84,4 @@ jobs:
           files: |
             jarvis-aichats-full.bin
             jarvis-app-0x200000.bin
+            srmodels-*.bin
