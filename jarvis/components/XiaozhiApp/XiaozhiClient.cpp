@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "cJSON.h"
+#include "decoder/impl/esp_mp3_dec.h"
 #include "decoder/impl/esp_opus_dec.h"
 #include "encoder/impl/esp_opus_enc.h"
 #include "esp_crt_bundle.h"
@@ -695,10 +696,16 @@ private:
 
         // --- parse WAV ---
         const uint8_t *d = resp.data;
+        bool is_mp3 = false;
         if (memcmp(d, "RIFF", 4) != 0 || memcmp(d + 8, "WAVE", 4) != 0) {
-            ESP_LOGW(TAG, "TTS answer is not WAV (first bytes %02x %02x %02x); text only. "
-                     "Use a TTS engine in Open WebUI that can return WAV.", d[0], d[1], d[2]);
-            return false;
+            // Open WebUI turns other formats into MP3.
+            is_mp3 = memcmp(d, "ID3", 3) == 0 || (d[0] == 0xFF && (d[1] & 0xE0) == 0xE0);
+            if (!is_mp3) {
+                ESP_LOGW(TAG, "TTS answer is neither WAV nor MP3 (first bytes %02x %02x %02x); text only.",
+                         d[0], d[1], d[2]);
+                return false;
+            }
+            return playInHelper(d, resp.len, true, 0, 1);
         }
         int channels = 1, rate = 0, bits = 0;
         const uint8_t *pcm = nullptr;
@@ -725,14 +732,20 @@ private:
             return false;
         }
 
-        // The Opus encoder needs a big stack (the app gives its own encoder
-        // 40 KB). This task's stack is small and internal, and it overflowed
-        // (reboot right after the answer). Encode in a helper task whose stack
-        // lives in PSRAM; it never touches flash.
+        return playInHelper(pcm, pcm_bytes, false, rate, channels);
+    }
+
+    // The MP3 decoder and the Opus encoder need big stacks (the app gives its
+    // own encoder 40 KB). The HTTP task's stack is small and internal, and it
+    // overflowed (reboot right after the answer). Run them in a helper task
+    // whose stack lives in PSRAM; it never touches flash.
+    bool playInHelper(const uint8_t *data, size_t len, bool mp3, int rate, int channels)
+    {
         EncodeJob job;
         job.self = this;
-        job.pcm = pcm;
-        job.pcm_bytes = pcm_bytes;
+        job.pcm = data;
+        job.pcm_bytes = len;
+        job.mp3 = mp3;
         job.rate = rate;
         job.channels = channels;
         job.done = xSemaphoreCreateBinary();
@@ -741,7 +754,7 @@ private:
         }
         if (xTaskCreatePinnedToCoreWithCaps(encodeTaskEntry, "jarvis_tts", 48 * 1024, &job, 4, nullptr, 1,
                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
-            ESP_LOGE(TAG, "Could not create the TTS encoder task");
+            ESP_LOGE(TAG, "Could not create the TTS task");
             vSemaphoreDelete(job.done);
             return false;
         }
@@ -758,6 +771,7 @@ private:
         size_t pcm_bytes = 0;
         int rate = 0;
         int channels = 1;
+        bool mp3 = false;
         bool any = false;
         SemaphoreHandle_t done = nullptr;
     };
@@ -765,9 +779,73 @@ private:
     static void encodeTaskEntry(void *arg)
     {
         auto *job = static_cast<EncodeJob *>(arg);
-        job->any = job->self->encodeAndPlay(job->pcm, job->pcm_bytes, job->rate, job->channels);
+        if (job->mp3) {
+            Bytes pcm(8 * 1024 * 1024);
+            int rate = 0, channels = 1;
+            if (decodeMp3(job->pcm, job->pcm_bytes, pcm, rate, channels)) {
+                job->any = job->self->encodeAndPlay(pcm.data, pcm.len, rate, channels);
+            }
+        } else {
+            job->any = job->self->encodeAndPlay(job->pcm, job->pcm_bytes, job->rate, job->channels);
+        }
         xSemaphoreGive(job->done);
         vTaskDeleteWithCaps(nullptr);
+    }
+
+    // Whole MP3 -> 16-bit PCM in PSRAM.
+    static bool decodeMp3(const uint8_t *data, size_t len, Bytes &pcm, int &rate, int &channels)
+    {
+        void *dec = nullptr;
+        if (esp_mp3_dec_open(nullptr, 0, &dec) != ESP_AUDIO_ERR_OK || !dec) {
+            ESP_LOGE(TAG, "MP3 decoder open failed");
+            return false;
+        }
+        uint32_t cap = 4608;
+        auto *buf = static_cast<uint8_t *>(heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        esp_audio_dec_in_raw_t raw = {};
+        raw.buffer = const_cast<uint8_t *>(data);
+        raw.len = len;
+        raw.frame_recover = ESP_AUDIO_DEC_RECOVERY_NONE;
+        esp_audio_dec_info_t info = {};
+        int bad = 0;
+        while (buf && raw.len > 0) {
+            esp_audio_dec_out_frame_t out = {};
+            out.buffer = buf;
+            out.len = cap;
+            raw.consumed = 0;
+            esp_audio_err_t r = esp_mp3_dec_decode(dec, &raw, &out, &info);
+            if (r == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH && out.needed_size > cap) {
+                auto *nb = static_cast<uint8_t *>(heap_caps_realloc(buf, out.needed_size,
+                                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (!nb) {
+                    break;
+                }
+                buf = nb;
+                cap = out.needed_size;
+                continue;
+            }
+            if (r == ESP_AUDIO_ERR_OK && out.decoded_size > 0) {
+                if (info.bits_per_sample != 16 || !pcm.append(buf, out.decoded_size)) {
+                    break;
+                }
+                rate = info.sample_rate;
+                channels = info.channel;
+            } else if (r != ESP_AUDIO_ERR_OK && (raw.consumed == 0 || ++bad > 20)) {
+                ESP_LOGW(TAG, "MP3 decode stopped (%d) with %u bytes left", (int)r, (unsigned)raw.len);
+                break;
+            }
+            if (raw.consumed > raw.len) {
+                break;
+            }
+            raw.buffer += raw.consumed;
+            raw.len -= raw.consumed;
+        }
+        if (buf) {
+            heap_caps_free(buf);
+        }
+        esp_mp3_dec_close(dec);
+        ESP_LOGI(TAG, "MP3 -> %u bytes PCM, %d Hz, %d ch", (unsigned)pcm.len, rate, channels);
+        return pcm.len > 0 && rate > 0 && channels >= 1 && channels <= 2;
     }
 
     // Opus 16 kHz / 60 ms, handed to the app's playback packet by packet.
