@@ -4,6 +4,7 @@
 #include "JarvisConfig.hpp"
 #include "JarvisAgenda.hpp"
 #include "JarvisWifi.hpp"
+#include "JarvisNet.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -503,6 +504,7 @@ esp_err_t handleTest(httpd_req_t *req)
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str();
     cfg.timeout_ms = 8000;
+    cfg.user_agent = "Jarvis-board";
     if (url.rfind("https", 0) == 0) {
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
     }
@@ -511,14 +513,18 @@ esp_err_t handleTest(httpd_req_t *req)
     esp_http_client_set_header(c, "Authorization", auth.c_str());
     int status = -1;
     std::string resp;
-    if (esp_http_client_open(c, 0) == ESP_OK) {
-        esp_http_client_fetch_headers(c);
+    std::string why;
+    esp_err_t open_err = esp_http_client_open(c, 0);
+    if (open_err == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
         status = esp_http_client_get_status_code(c);
         char buf[512];
         int n;
         while ((n = esp_http_client_read(c, buf, sizeof(buf))) > 0 && resp.size() < 32768) {
             resp.append(buf, n);
         }
+    }
+    if (status < 0) {
+        why = httpFailReason(c, open_err, url.c_str());
     }
     esp_http_client_cleanup(c);
 
@@ -532,8 +538,8 @@ esp_err_t handleTest(httpd_req_t *req)
     } else if (status == 401 || status == 403) {
         b = "<p class=err>La clau API no és vàlida (HTTP " + std::to_string(status) + ").</p>";
     } else if (status < 0) {
-        b = "<p class=err>No arribo a " + htmlEscape(s.url) +
-            ". Revisa l'adreça i que la placa sigui a la mateixa xarxa.</p>";
+        b = "<p class=err>No arribo a " + htmlEscape(s.url) + ": <b>" + htmlEscape(why) +
+            "</b>.</p>";
     } else {
         b = "<p class=err>Resposta inesperada: HTTP " + std::to_string(status) + "</p>";
     }

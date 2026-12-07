@@ -42,6 +42,7 @@
 
 #include "JarvisAgenda.hpp"
 #include "JarvisConfig.hpp"
+#include "JarvisNet.hpp"
 
 namespace esp_brookesia::apps {
 
@@ -141,6 +142,9 @@ struct Bytes {
 };
 
 // One HTTP POST. Returns the HTTP status (or -1) and fills 'out'.
+// Why the last httpPost() got no answer (only the jarvis_http task posts).
+std::string g_last_net_error;
+
 int httpPost(
     const std::string &url,
     const std::string &api_key,
@@ -157,6 +161,7 @@ int httpPost(
     cfg.timeout_ms = timeout_ms;
     cfg.buffer_size = 4096;
     cfg.buffer_size_tx = 2048;
+    cfg.user_agent = "Jarvis-board";
     if (url.rfind("https", 0) == 0) {
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
     }
@@ -169,7 +174,8 @@ int httpPost(
     esp_http_client_set_header(c, "Content-Type", content_type);
 
     int status = -1;
-    if (esp_http_client_open(c, (int)body_len) == ESP_OK) {
+    esp_err_t open_err = esp_http_client_open(c, (int)body_len);
+    if (open_err == ESP_OK) {
         size_t sent = 0;
         bool ok = true;
         while (sent < body_len) {
@@ -192,6 +198,9 @@ int httpPost(
             }
         }
     }
+    if (status < 0) {
+        g_last_net_error = jarvis::httpFailReason(c, open_err, url.c_str());
+    }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
     return status;
@@ -203,7 +212,7 @@ std::string statusError(const char *what, int status, const Bytes &body)
     if (status == 401 || status == 403) {
         e += ": clau API incorrecta";
     } else if (status < 0) {
-        e += ": no arribo al servidor";
+        e += ": " + (g_last_net_error.empty() ? std::string("no arribo al servidor") : g_last_net_error);
     } else {
         e += ": HTTP " + std::to_string(status);
         if (body.data) {

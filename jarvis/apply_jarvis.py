@@ -327,7 +327,11 @@ def main():
     sd = fw / "sdkconfig.defaults"
     patch(sd, "CONFIG_SR_WN_WN9_NIHAOXIAOZHI_TTS=y\n", WAKE_WORDS[wake] + "=y\n")
     with open(sd, "a", encoding="utf-8") as f:
-        f.write("\n# Jarvis: company (WPA2/WPA3-Enterprise) Wi-Fi\nCONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=y\n")
+        f.write("\n# Jarvis: company (WPA2/WPA3-Enterprise) Wi-Fi\nCONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=y\n"
+                "\n# Jarvis: HTTPS (public Open WebUI) buffers in PSRAM; the wake word\n"
+                "# and the screen leave too little internal RAM for a TLS handshake.\n"
+                "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\n"
+                "# CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC is not set\n")
     print("Jarvis patch applied.")
 
 
