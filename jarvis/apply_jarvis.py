@@ -451,6 +451,19 @@ def main():
           "        int tr = afe_iface_->set_wakenet_threshold(afe_data_, 1, JV_WAKE_THRESHOLD);\n"
           "        ESP_LOGW(TAG, \"AFE WakeNet threshold -> %.2f (%d)\", JV_WAKE_THRESHOLD, tr);\n"
           "    }\n\n    if (!afe_iface_ || !afe_data_) {\n")
+    # When the wake word is re-enabled after a conversation, WakeNet still
+    # holds the old "Jarvis" and fires again ~0.5 s later. Ignore detections
+    # in the first 1.5 s after "Wake word ON".
+    patch(ap, "#include <algorithm>\n#include <math.h>\n",
+          "#include <algorithm>\n#include <math.h>\nstatic volatile uint32_t jv_wake_on_tick = 0;  // Jarvis\n")
+    patch(ap, "        ESP_LOGI(TAG, \"Wake word ON\");  // Jarvis\n",
+          "        ESP_LOGI(TAG, \"Wake word ON\");  // Jarvis\n        jv_wake_on_tick = xTaskGetTickCount();\n")
+    patch(ap, "    if (result->wakeup_state != WAKENET_DETECTED && !jv_direct) {\n        return;\n    }\n",
+          "    if (result->wakeup_state != WAKENET_DETECTED && !jv_direct) {\n        return;\n    }\n"
+          "    if (xTaskGetTickCount() - jv_wake_on_tick < pdMS_TO_TICKS(1500)) {\n"
+          "        ESP_LOGI(TAG, \"Wake word ignored: stale audio just after Wake word ON\");\n"
+          "        return;\n"
+          "    }\n")
     # Raw-mic detections carry no AFE model index: use the first wake word
     # without the "Invalid WakeNet model index" warning.
     patch(ap, "    int model_index = result->wakenet_model_index - 1;\n",
