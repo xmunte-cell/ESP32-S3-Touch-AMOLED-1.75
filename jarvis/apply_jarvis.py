@@ -392,6 +392,11 @@ def main():
           "            if (!jv_raw_init) {\n"
           "                jv_raw_init = true;\n"
           "                jv_raw = jv_wn->create(wakenet_model_name_.c_str(), DET_MODE_95);\n"
+          "                if (jv_raw) {\n"
+          "                    float t0 = jv_wn->get_det_threshold(jv_raw, 1);\n"
+          "                    jv_wn->set_det_threshold(jv_raw, JV_WAKE_THRESHOLD, 1);\n"
+          "                    ESP_LOGW(TAG, \"Raw-mic WakeNet threshold %.3f -> %.3f\", t0, jv_wn->get_det_threshold(jv_raw, 1));\n"
+          "                }\n"
           "                jv_raw_rd = jv_ring_pos[0];\n"
           "                ESP_LOGI(TAG, \"Raw-mic WakeNet: %s\", jv_raw ? \"ready\" : \"FAILED\");\n"
           "            }\n"
@@ -436,6 +441,16 @@ def main():
           "        ESP_LOGI(TAG, \"AFE WakeNet detected\");\n"
           "    }\n"
           "    if (result->wakeup_state != WAKENET_DETECTED && !jv_direct) {\n        return;\n    }\n")
+    # Lower WakeNet threshold (model default ~0.63): real voices score lower
+    # than the TTS voices the Jarvis model was trained on.
+    patch(ap, "#include \"esp_vadn_models.h\"\n",
+          "#include \"esp_vadn_models.h\"\n#define JV_WAKE_THRESHOLD 0.50f\n")
+    patch(ap, "    afe_config_free(config);\n\n    if (!afe_iface_ || !afe_data_) {\n",
+          "    afe_config_free(config);\n"
+          "    if (afe_iface_ && afe_data_ && afe_iface_->set_wakenet_threshold) {\n"
+          "        int tr = afe_iface_->set_wakenet_threshold(afe_data_, 1, JV_WAKE_THRESHOLD);\n"
+          "        ESP_LOGW(TAG, \"AFE WakeNet threshold -> %.2f (%d)\", JV_WAKE_THRESHOLD, tr);\n"
+          "    }\n\n    if (!afe_iface_ || !afe_data_) {\n")
     # Raw-mic detections carry no AFE model index: use the first wake word
     # without the "Invalid WakeNet model index" warning.
     patch(ap, "    int model_index = result->wakenet_model_index - 1;\n",
