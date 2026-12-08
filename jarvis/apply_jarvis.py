@@ -173,19 +173,14 @@ def main():
               "        PROCESS_TASK_PRIORITY,\n"
               "        &processing_task_\n"
               "    );\n",
-          "    // Jarvis: the WakeNet task needs its stack in internal RAM (the wake\n"
-          "    // word worked with an internal stack and never fired from PSRAM), but\n"
-          "    // internal heap is too fragmented by then: reserve it statically.\n"
-          "    static StackType_t jv_afe_stack[(12 * 1024) / sizeof(StackType_t)];\n"
-          "    static StaticTask_t jv_afe_tcb;\n"
-          "    vTaskDelay(pdMS_TO_TICKS(50));  // a previous AFE task must be fully gone\n"
-          "    processing_task_ = xTaskCreateStaticPinnedToCore(\n"
-          "        processingTaskEntry, \"xiaozhi_afe\", sizeof(jv_afe_stack), this,\n"
-          "        PROCESS_TASK_PRIORITY, jv_afe_stack, &jv_afe_tcb, tskNO_AFFINITY);\n"
-          "    BaseType_t created = processing_task_ ? pdPASS : pdFAIL;\n"
-          "    ESP_LOGI(TAG, \"AFE task stack: internal (static 12 KB)\");\n")
+          "    // Jarvis: PSRAM stack (internal RAM is short; an internal stack made\n"
+          "    // no difference to WakeNet).\n"
+          "    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(\n"
+          "        processingTaskEntry, \"xiaozhi_afe\", 12 * 1024, this,\n"
+          "        PROCESS_TASK_PRIORITY, &processing_task_, tskNO_AFFINITY,\n"
+          "        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n")
     patch(ap, "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);\n",
-          "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);  // Jarvis: static stack\n")
+          "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDeleteWithCaps(nullptr);\n")
     patch(app, "    if (xTaskCreatePinnedToCore(\n"
                "            inputTaskEntry,\n"
                "            \"xiaozhi_input\",\n"
@@ -372,9 +367,8 @@ def main():
           "            }\n"
           "        }\n"
           "        if (jv_wn_data && jv_chunk > 0 && jv_chunk <= 2048 && result->data && result->data_size > 0) {\n"
-          "            jv_acc.insert(jv_acc.end(), result->data, result->data + result->data_size / sizeof(int16_t));\n"
           "            size_t off = 0;\n"
-          "            while (jv_acc.size() - off >= (size_t)jv_chunk) {\n"
+          "            while (false) {  // Jarvis: AFE-output copy removed (memory); raw mic below\n"
           "                // x4 (+12 dB): Espressif's test speech is about 12 dB louder than ours.\n"
           "                for (int k = 0; k < jv_chunk; k++) {\n"
           "                    int v = jv_acc[off + k] * 4;\n"
