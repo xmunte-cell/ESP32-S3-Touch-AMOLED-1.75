@@ -7,6 +7,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string>
 
 namespace jarvis {
@@ -35,6 +36,12 @@ bool isComplete();
 
 // Starts the configuration web server on port 80 (safe to call repeatedly).
 void startWebServer();
+
+// Diagnostics: the audio code registers a function that copies the last
+// seconds of microphone audio (src 0 = mic 1 before the AFE, 1 = what the
+// AFE gives WakeNet), 16 kHz mono. Served at /mic.wav?src=0|1.
+using MicSnapshotFn = size_t (*)(int src, int16_t *out, size_t max_samples);
+void setMicSnapshotProvider(MicSnapshotFn fn);
 
 // Writes "192.168.x.y" (or "" when there is no IP yet).
 void deviceIp(char *out, size_t len);

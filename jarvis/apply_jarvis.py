@@ -250,6 +250,7 @@ def main():
           "        static int jv_out_peak = 0;\n"
           "        static TickType_t jv_last = 0;\n"
           "        jv_frames++;\n"
+          "        if (result->data) jvRingPut(1, result->data, (size_t)result->data_size / sizeof(int16_t), 1);\n"
           "        const size_t jv_n = result->data ? (size_t)result->data_size / sizeof(int16_t) : 0;\n"
           "        for (size_t i = 0; i < jv_n; i++) {\n"
           "            int v = result->data[i] < 0 ? -(int)result->data[i] : result->data[i];\n"
@@ -269,6 +270,8 @@ def main():
           "    if (result->wakeup_state != WAKENET_DETECTED) {\n")
     patch(ap, "    const size_t sample_count = frame_count * INPUT_CHANNELS;\n",
           "    const size_t sample_count = frame_count * INPUT_CHANNELS;\n"
+          "    jvRingPut(0, interleaved_pcm, frame_count, INPUT_CHANNELS);  // Jarvis diagnostics\n"
+          "    jarvis::setMicSnapshotProvider(jvSnapshot);\n"
           "    for (size_t i = 0; i < sample_count; i++) {  // Jarvis diagnostics\n"
           "        int v = interleaved_pcm[i] < 0 ? -(int)interleaved_pcm[i] : interleaved_pcm[i];\n"
           "        int c = (int)(i % INPUT_CHANNELS);\n"
@@ -276,7 +279,35 @@ def main():
           "    }\n")
     patch(ap, "constexpr char TAG[] = \"XiaozhiAudio\";\n",
           "constexpr char TAG[] = \"XiaozhiAudio\";\n"
-          "volatile int jv_in_peak[3] = {0, 0, 0};  // Jarvis diagnostics\n")
+          "volatile int jv_in_peak[3] = {0, 0, 0};  // Jarvis diagnostics\n"
+          "// Jarvis diagnostics: last 6 s of mic 1 (AFE input) and of the AFE output\n"
+          "// (what WakeNet hears), downloadable at http://<board>/mic.wav?src=0|1\n"
+          "constexpr size_t JV_RING = 16000 * 6;\n"
+          "int16_t *jv_ring[2] = {nullptr, nullptr};\n"
+          "volatile size_t jv_ring_pos[2] = {0, 0};\n"
+          "void jvRingPut(int r, const int16_t *s, size_t n, size_t stride)\n"
+          "{\n"
+          "    if (!jv_ring[r]) {\n"
+          "        jv_ring[r] = static_cast<int16_t *>(heap_caps_calloc(JV_RING, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));\n"
+          "        if (!jv_ring[r]) return;\n"
+          "    }\n"
+          "    size_t p = jv_ring_pos[r];\n"
+          "    for (size_t i = 0; i < n; i++) {\n"
+          "        jv_ring[r][p] = s[i * stride];\n"
+          "        p = (p + 1) % JV_RING;\n"
+          "    }\n"
+          "    jv_ring_pos[r] = p;\n"
+          "}\n"
+          "size_t jvSnapshot(int src, int16_t *out, size_t max)\n"
+          "{\n"
+          "    int r = src == 0 ? 0 : 1;\n"
+          "    if (!jv_ring[r] || !out) return 0;\n"
+          "    size_t n = max < JV_RING ? max : JV_RING;\n"
+          "    size_t start = (jv_ring_pos[r] + JV_RING - n) % JV_RING;\n"
+          "    for (size_t i = 0; i < n; i++) out[i] = jv_ring[r][(start + i) % JV_RING];\n"
+          "    return n;\n"
+          "}\n")
+    patch(ap, "#include \"esp_log.h\"\n", "#include \"esp_log.h\"\n#include \"esp_heap_caps.h\"\n#include \"JarvisConfig.hpp\"\n")
     patch(ap, "#include <algorithm>\n", "#include <algorithm>\n#include <math.h>\n")
     patch(ap, "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n",
           "        afe_iface_->enable_wakenet(afe_data_);\n        xEventGroupSetBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n"

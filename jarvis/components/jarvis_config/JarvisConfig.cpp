@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -545,6 +546,45 @@ esp_err_t handleSave(httpd_req_t *req)
                     "en uns segons.</p><p><a href=/>Tornar</a> &middot; <a href=/test>Provar la connexió</a></p>");
 }
 
+MicSnapshotFn g_mic_snapshot = nullptr;
+
+esp_err_t handleMic(httpd_req_t *req)
+{
+    int src = 1;
+    char q[32] = {};
+    char v[8] = {};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+            httpd_query_key_value(q, "src", v, sizeof(v)) == ESP_OK) {
+        src = atoi(v);
+    }
+    if (!g_mic_snapshot) {
+        return sendPage(req, "<p class=err>L'àudio encara no està en marxa: obre AIChats a la placa.</p>");
+    }
+    const size_t max_samples = 16000 * 6;
+    auto *pcm = static_cast<int16_t *>(heap_caps_malloc(max_samples * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!pcm) {
+        return httpd_resp_send_500(req);
+    }
+    size_t n = g_mic_snapshot(src, pcm, max_samples);
+    uint8_t h[44];
+    auto p16 = [&](int o, uint16_t x) { h[o] = x & 0xFF; h[o + 1] = x >> 8; };
+    auto p32 = [&](int o, uint32_t x) { for (int i = 0; i < 4; i++) h[o + i] = (x >> (8 * i)) & 0xFF; };
+    memcpy(h, "RIFF", 4); p32(4, 36 + n * 2); memcpy(h + 8, "WAVEfmt ", 8);
+    p32(16, 16); p16(20, 1); p16(22, 1); p32(24, 16000); p32(28, 32000); p16(32, 2); p16(34, 16);
+    memcpy(h + 36, "data", 4); p32(40, n * 2);
+    httpd_resp_set_type(req, "audio/wav");
+    httpd_resp_set_hdr(req, "Content-Disposition", src == 0 ? "attachment; filename=mic-in.wav"
+                                                            : "attachment; filename=mic-wakenet.wav");
+    esp_err_t r = httpd_resp_send_chunk(req, (const char *)h, sizeof(h));
+    for (size_t off = 0; r == ESP_OK && off < n * 2; off += 4096) {
+        size_t len = n * 2 - off < 4096 ? n * 2 - off : 4096;
+        r = httpd_resp_send_chunk(req, (const char *)pcm + off, len);
+    }
+    heap_caps_free(pcm);
+    httpd_resp_send_chunk(req, nullptr, 0);
+    return r;
+}
+
 esp_err_t handleTest(httpd_req_t *req)
 {
     Settings s = load();
@@ -644,6 +684,11 @@ Settings load()
     return s;
 }
 
+void setMicSnapshotProvider(MicSnapshotFn fn)
+{
+    g_mic_snapshot = fn;
+}
+
 bool saveField(const char *field, const std::string &value)
 {
     std::string v = value;
@@ -680,7 +725,7 @@ void startWebServer()
     agenda::begin();
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     cfg.lru_purge_enable = true;
     if (httpd_start(&g_server, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Could not start the settings web server");
@@ -702,6 +747,11 @@ void startWebServer()
     test.method = HTTP_GET;
     test.handler = handleTest;
     httpd_register_uri_handler(g_server, &test);
+    httpd_uri_t mic = {};
+    mic.uri = "/mic.wav";
+    mic.method = HTTP_GET;
+    mic.handler = handleMic;
+    httpd_register_uri_handler(g_server, &mic);
     httpd_uri_t ag = {};
     ag.uri = "/agenda";
     ag.method = HTTP_GET;
