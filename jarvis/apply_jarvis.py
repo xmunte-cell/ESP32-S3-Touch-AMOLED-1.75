@@ -316,6 +316,13 @@ def main():
           "        xEventGroupClearBits(event_group_, EVENT_WAKE_WORD_ENABLED);\n        afe_iface_->disable_wakenet(afe_data_);\n"
           "        ESP_LOGI(TAG, \"Wake word OFF\");  // Jarvis\n    }\n\n    if (!enable) {\n")
 
+    # Mic gain 24 -> 36 dB (ES7210 max 37.5). Recordings of "Hi ESP" at the
+    # WakeNet input peaked at only -25 dBFS (speech RMS ~ -40 dBFS): far too
+    # quiet for WakeNet, while Whisper still coped.
+    patch(comp / "bsp_extra" / "include" / "bsp_board_extra.h",
+          "#define CODEC_DEFAULT_ADC_VOLUME            (24.0)\n",
+          "#define CODEC_DEFAULT_ADC_VOLUME            (36.0)  /* Jarvis: was 24 */\n")
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
