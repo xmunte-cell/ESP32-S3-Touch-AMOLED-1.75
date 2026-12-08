@@ -436,6 +436,15 @@ def main():
           "        ESP_LOGI(TAG, \"AFE WakeNet detected\");\n"
           "    }\n"
           "    if (result->wakeup_state != WAKENET_DETECTED && !jv_direct) {\n        return;\n    }\n")
+    # Raw-mic detections carry no AFE model index: use the first wake word
+    # without the "Invalid WakeNet model index" warning.
+    patch(ap, "    int model_index = result->wakenet_model_index - 1;\n",
+          "    int model_index = jv_direct ? 0 : result->wakenet_model_index - 1;\n")
+    # No wake word while Jarvis is speaking: the TTS (or its echo) was
+    # triggering it, cutting the answer and leaving the board stuck in
+    # listening. Wake word comes back when the answer ends (Ready state).
+    patch(app, "            if (!setAudioModes(_visible.load(), false) && _visible.load()) {\n",
+          "            if (!setAudioModes(false, false) && _visible.load()) {  // Jarvis: no barge-in\n")
     patch(app, '            ESP_UTILS_LOGD("Wake word ignored in the current conversation state");\n',
           '            ESP_UTILS_LOGI("Wake word ignored (state %d, visible %d)",\n'
           '                           static_cast<int>(_state.load()), _visible.load() ? 1 : 0);\n')
