@@ -65,7 +65,9 @@ constexpr size_t TAIL_ROOM = 128;   // multipart trailer goes after it
 // at least VAD_RMS_MIN), so a noisy room does not keep the board listening.
 constexpr int VAD_RMS_MIN = 350;
 constexpr int VAD_NOISE_START_MAX = 400;
-constexpr int VAD_SILENCE_MS = 900;
+constexpr int VAD_SILENCE_MS = 1100;
+constexpr int VAD_IGNORE_START_MS = 300;    // tap noise / beep right after the start
+constexpr int VAD_MIN_SPEECH_MS = 180;      // a click is not speech
 constexpr int NO_SPEECH_TIMEOUT_MS = 8000;   // nobody talks -> end the conversation
 constexpr int MAX_LISTEN_MS = 12000;         // stop and send whatever was said
 constexpr int HISTORY_TURNS = 6;
@@ -366,11 +368,17 @@ public:
             _noise = rms < VAD_NOISE_START_MAX ? (rms > 30 ? rms : 30) : VAD_NOISE_START_MAX;
         }
         int threshold = _noise * 3 > VAD_RMS_MIN ? _noise * 3 : VAD_RMS_MIN;
-        if (rms >= threshold) {
-            if (!_heard_speech) {
-                ESP_LOGI(TAG, "Speech started (rms %d, noise %d)", rms, _noise);
+        if (_listened_ms <= VAD_IGNORE_START_MS) {
+            // The tap / start beep is not speech: only learn the background.
+            if (rms < VAD_NOISE_START_MAX) {
+                _noise = (_noise * 3 + rms) / 4;
             }
-            _heard_speech = true;
+        } else if (rms >= threshold) {
+            _speech_ms += ms;
+            if (!_heard_speech && _speech_ms >= VAD_MIN_SPEECH_MS) {
+                ESP_LOGI(TAG, "Speech started (rms %d, noise %d)", rms, _noise);
+                _heard_speech = true;
+            }
             _silence_ms = 0;
         } else {
             // Background level: falls fast, rises slowly.
@@ -412,6 +420,7 @@ public:
         _mode = mode;
         _pcm_len = 0;
         _heard_speech = false;
+        _speech_ms = 0;
         _silence_ms = 0;
         _listened_ms = 0;
         _noise = 0;
@@ -946,6 +955,7 @@ private:
     std::atomic<bool> _task_done{false};
     ListeningMode _mode = ListeningMode::AutoStop;
     bool _heard_speech = false;
+    int _speech_ms = 0;
     int _silence_ms = 0;
     int _listened_ms = 0;
     int _noise = 0;

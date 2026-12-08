@@ -173,16 +173,19 @@ def main():
               "        PROCESS_TASK_PRIORITY,\n"
               "        &processing_task_\n"
               "    );\n",
-          "    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(  // Jarvis: PSRAM stack\n"
-          "        processingTaskEntry,\n"
-          "        \"xiaozhi_afe\",\n"
-          "        PROCESS_TASK_STACK_SIZE,\n"
-          "        this,\n"
-          "        PROCESS_TASK_PRIORITY,\n"
-          "        &processing_task_,\n"
-          "        tskNO_AFFINITY,\n"
-          "        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT\n"
-          "    );\n")
+          "    // Jarvis: internal stack when it fits (WakeNet never fired with the\n"
+          "    // stack in PSRAM), PSRAM otherwise.\n"
+          "    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(\n"
+          "        processingTaskEntry, \"xiaozhi_afe\", PROCESS_TASK_STACK_SIZE, this,\n"
+          "        PROCESS_TASK_PRIORITY, &processing_task_, tskNO_AFFINITY,\n"
+          "        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);\n"
+          "    ESP_LOGI(TAG, \"AFE task stack: %s\", created == pdPASS ? \"internal\" : \"PSRAM\");\n"
+          "    if (created != pdPASS) {\n"
+          "        created = xTaskCreatePinnedToCoreWithCaps(\n"
+          "            processingTaskEntry, \"xiaozhi_afe\", PROCESS_TASK_STACK_SIZE, this,\n"
+          "            PROCESS_TASK_PRIORITY, &processing_task_, tskNO_AFFINITY,\n"
+          "            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n"
+          "    }\n")
     patch(ap, "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);\n",
           "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDeleteWithCaps(nullptr);\n")
     patch(app, "    if (xTaskCreatePinnedToCore(\n"
