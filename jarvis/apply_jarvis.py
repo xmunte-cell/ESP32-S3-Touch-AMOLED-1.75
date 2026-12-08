@@ -326,6 +326,54 @@ def main():
           "#define CODEC_DEFAULT_ADC_VOLUME            (24.0)\n",
           "#define CODEC_DEFAULT_ADC_VOLUME            (36.0)  /* Jarvis: was 24 */\n")
 
+    # Second, independent WakeNet run directly on the AFE output (what the
+    # /mic.wav captures show is clean and loud). The AFE's own WakeNet never
+    # reports a detection; whichever fires starts listening.
+    patch(ap, "#include \"esp_vadn_models.h\"\n",
+          "#include \"esp_vadn_models.h\"\n#include \"esp_wn_iface.h\"\n#include \"esp_wn_models.h\"\n")
+    patch(ap, "    if (result->wakeup_state != WAKENET_DETECTED) {\n        return;\n    }\n",
+          "    bool jv_direct = false;\n"
+          "    {\n"
+          "        static esp_wn_iface_t *jv_wn = nullptr;\n"
+          "        static model_iface_data_t *jv_wn_data = nullptr;\n"
+          "        static int jv_chunk = 0;\n"
+          "        static bool jv_tried = false;\n"
+          "        static std::vector<int16_t> jv_acc;\n"
+          "        if (!jv_tried && !wakenet_model_name_.empty()) {\n"
+          "            jv_tried = true;\n"
+          "            jv_wn = (esp_wn_iface_t *)esp_wn_handle_from_name(wakenet_model_name_.c_str());\n"
+          "            if (jv_wn) {\n"
+          "                jv_wn_data = jv_wn->create(wakenet_model_name_.c_str(), DET_MODE_95);\n"
+          "            }\n"
+          "            if (jv_wn_data) {\n"
+          "                jv_chunk = jv_wn->get_samp_chunksize(jv_wn_data);\n"
+          "            }\n"
+          "            ESP_LOGI(TAG, \"Direct WakeNet %s: %s (chunk %d, rate %d)\", wakenet_model_name_.c_str(),\n"
+          "                     jv_wn_data ? \"ready\" : \"FAILED\", jv_chunk,\n"
+          "                     jv_wn_data ? jv_wn->get_samp_rate(jv_wn_data) : 0);\n"
+          "        }\n"
+          "        if (jv_wn_data && jv_chunk > 0 && result->data && result->data_size > 0) {\n"
+          "            jv_acc.insert(jv_acc.end(), result->data, result->data + result->data_size / sizeof(int16_t));\n"
+          "            size_t off = 0;\n"
+          "            while (jv_acc.size() - off >= (size_t)jv_chunk) {\n"
+          "                int r = (int)jv_wn->detect(jv_wn_data, jv_acc.data() + off);\n"
+          "                off += jv_chunk;\n"
+          "                if (r > 0) {\n"
+          "                    ESP_LOGI(TAG, \"Direct WakeNet detected (%d)\", r);\n"
+          "                    jv_direct = true;\n"
+          "                }\n"
+          "            }\n"
+          "            jv_acc.erase(jv_acc.begin(), jv_acc.begin() + off);\n"
+          "        }\n"
+          "    }\n"
+          "    if (result->wakeup_state == WAKENET_DETECTED) {\n"
+          "        ESP_LOGI(TAG, \"AFE WakeNet detected\");\n"
+          "    }\n"
+          "    if (result->wakeup_state != WAKENET_DETECTED && !jv_direct) {\n        return;\n    }\n")
+    patch(app, '            ESP_UTILS_LOGD("Wake word ignored in the current conversation state");\n',
+          '            ESP_UTILS_LOGI("Wake word ignored (state %d, visible %d)",\n'
+          '                           static_cast<int>(_state.load()), _visible.load() ? 1 : 0);\n')
+
     cm = comp / "XiaozhiApp" / "CMakeLists.txt"
     patch(cm, "        mcp-c-sdk\n",
           "        mcp-c-sdk\n        jarvis_config\n        jarvis_fonts\n        system_status\n")
