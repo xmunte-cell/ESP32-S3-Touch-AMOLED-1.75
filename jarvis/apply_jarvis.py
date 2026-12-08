@@ -173,21 +173,19 @@ def main():
               "        PROCESS_TASK_PRIORITY,\n"
               "        &processing_task_\n"
               "    );\n",
-          "    // Jarvis: internal stack when it fits (WakeNet never fired with the\n"
-          "    // stack in PSRAM), PSRAM otherwise.\n"
-          "    BaseType_t created = xTaskCreatePinnedToCoreWithCaps(\n"
-          "        processingTaskEntry, \"xiaozhi_afe\", PROCESS_TASK_STACK_SIZE, this,\n"
-          "        PROCESS_TASK_PRIORITY, &processing_task_, tskNO_AFFINITY,\n"
-          "        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);\n"
-          "    ESP_LOGI(TAG, \"AFE task stack: %s\", created == pdPASS ? \"internal\" : \"PSRAM\");\n"
-          "    if (created != pdPASS) {\n"
-          "        created = xTaskCreatePinnedToCoreWithCaps(\n"
-          "            processingTaskEntry, \"xiaozhi_afe\", PROCESS_TASK_STACK_SIZE, this,\n"
-          "            PROCESS_TASK_PRIORITY, &processing_task_, tskNO_AFFINITY,\n"
-          "            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n"
-          "    }\n")
+          "    // Jarvis: the WakeNet task needs its stack in internal RAM (the wake\n"
+          "    // word worked with an internal stack and never fired from PSRAM), but\n"
+          "    // internal heap is too fragmented by then: reserve it statically.\n"
+          "    static StackType_t jv_afe_stack[(12 * 1024) / sizeof(StackType_t)];\n"
+          "    static StaticTask_t jv_afe_tcb;\n"
+          "    vTaskDelay(pdMS_TO_TICKS(50));  // a previous AFE task must be fully gone\n"
+          "    processing_task_ = xTaskCreateStaticPinnedToCore(\n"
+          "        processingTaskEntry, \"xiaozhi_afe\", sizeof(jv_afe_stack), this,\n"
+          "        PROCESS_TASK_PRIORITY, jv_afe_stack, &jv_afe_tcb, tskNO_AFFINITY);\n"
+          "    BaseType_t created = processing_task_ ? pdPASS : pdFAIL;\n"
+          "    ESP_LOGI(TAG, \"AFE task stack: internal (static 12 KB)\");\n")
     patch(ap, "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);\n",
-          "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDeleteWithCaps(nullptr);\n")
+          "        xEventGroupSetBits(processor->event_group_, EVENT_TASK_EXITED);\n    }\n    vTaskDelete(nullptr);  // Jarvis: static stack\n")
     patch(app, "    if (xTaskCreatePinnedToCore(\n"
                "            inputTaskEntry,\n"
                "            \"xiaozhi_input\",\n"
@@ -324,7 +322,7 @@ def main():
     # quiet for WakeNet, while Whisper still coped.
     patch(comp / "bsp_extra" / "include" / "bsp_board_extra.h",
           "#define CODEC_DEFAULT_ADC_VOLUME            (24.0)\n",
-          "#define CODEC_DEFAULT_ADC_VOLUME            (36.0)  /* Jarvis: was 24 */\n")
+          "#define CODEC_DEFAULT_ADC_VOLUME            (30.0)  /* Jarvis: was 24 */\n")
 
     # Second, independent WakeNet run directly on the AFE output (what the
     # /mic.wav captures show is clean and loud). The AFE's own WakeNet never
