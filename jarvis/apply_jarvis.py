@@ -611,6 +611,13 @@ def main():
           '            if (has_stored_ssid && self->_nvs_param_map[NVS_KEY_WIFI_ENABLE] && !s_jv_typing) {\n')
     patch(wl, '        ESP_UTILS_LOGI("WlanPage Run");\n',
           '        ESP_UTILS_LOGI("WlanPage Run");\n        s_jv_typing = false;\n')
+    # While the page is open it does the scanning; the board's own scan waits.
+    patch(wl, '        page_active = true;\n        xTaskNotifyGive(wifi_TaskHandle);\n',
+          '        page_active = true;\n        jarvis::wifi::setWlanPageOpen(true);\n'
+          '        xTaskNotifyGive(wifi_TaskHandle);\n')
+    patch(wl, '        ESP_UTILS_LOGI("WlanPage Close");\n        page_active = false;\n',
+          '        ESP_UTILS_LOGI("WlanPage Close");\n        page_active = false;\n'
+          '        jarvis::wifi::setWlanPageOpen(false);\n')
     patch(wl, '            if (strlen(self->wifi_pwd) >= 8)\n',
           '            if (strlen(self->wifi_pwd) >= 8 ||\n'
           '                    (self->wifi_pwd[0] != 0 &&\n'
@@ -656,7 +663,12 @@ def main():
     first_include = text.index("#include")
     ss.write_text(text[:first_include] + '#include "JarvisWifi.hpp"\n' + text[first_include:], encoding="utf-8")
     patch(ss, "        const esp_err_t result = esp_wifi_connect();\n",
-          "        jarvis::wifi::prepareConnect();  // enterprise login when needed\n"
+          "        // Jarvis: pick the saved network in range (scan), enterprise login.\n"
+          "        // Not yet (nothing saved in range, WLAN page scanning): ask again later.\n"
+          "        if (!jarvis::wifi::prepareConnect()) {\n"
+          "            _wifi_reconnect_requested.store(true);\n"
+          "            return;\n"
+          "        }\n"
           "        const esp_err_t result = esp_wifi_connect();\n")
     patch(comp / "system_status" / "CMakeLists.txt", "        nvs_flash\n)", "        nvs_flash\n        jarvis_config\n)")
 
