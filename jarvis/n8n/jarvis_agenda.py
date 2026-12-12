@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 class Tools:
     class Valves(BaseModel):
         N8N_URL: str = Field(
-            default="http://192.168.128.249/webhook/jarvis-agenda",
+            default="http://192.168.128.249:5678/webhook/jarvis-agenda",
             description="Adreça de producció del webhook d'n8n (no la de test).",
         )
         N8N_TOKEN: str = Field(
