@@ -236,6 +236,10 @@ esp_err_t handleRoot(httpd_req_t *req)
     b += "<small>Només si a Open WebUI hi ha un motor de veu configurat (Admin &gt; Àudio). "
          "Ha de poder tornar àudio WAV.</small>";
     b += "<label>Model de veu</label><input name=tts_model value=\"" + htmlEscape(s.tts_model) + "\">";
+    b += "<label>Eines d'Open WebUI (ID, separades per comes)</label><input name=tools value=\"" +
+         htmlEscape(s.tools) + "\" placeholder='jarvis_agenda'>";
+    b += "<small>Per exemple <b>jarvis_agenda</b> per consultar i crear esdeveniments per veu. "
+         "Buit = sense eines.</small>";
     b += "<label>Calendari de Google (adreça secreta en format iCal)</label>"
          "<input name=ics type=password autocomplete=off placeholder='";
     b += s.ics_url.empty() ? "https://calendar.google.com/calendar/ical/.../basic.ics"
@@ -500,6 +504,9 @@ esp_err_t handleSave(httpd_req_t *req)
     formField(body, "ics", ics);
     std::string name;
     formField(body, "name", name);
+    std::string tools;
+    formField(body, "tools", tools);
+    trimSlash(tools);
     trimSlash(name);
     {
         // Keep the prompt "automatic" (follows the name) unless it was edited.
@@ -526,6 +533,7 @@ esp_err_t handleSave(httpd_req_t *req)
             nvs_set_str(h, "voice", voice.c_str());
             nvs_set_str(h, "tts_model", tts_model.c_str());
             nvs_set_str(h, "name", name.c_str());
+            nvs_set_str(h, "tools", tools.c_str());
             if (ics == "-") {
                 nvs_erase_key(h, "ics");
             } else if (!ics.empty()) {
@@ -674,6 +682,7 @@ Settings load()
         s.ics_url = nvsGet(h, "ics");
         s.eap_user = nvsGet(h, "eap_user");
         s.name = nvsGet(h, "name");
+        s.tools = nvsGet(h, "tools");
         nvs_close(h);
     }
     if (s.model.empty()) s.model = DEFAULT_MODEL;

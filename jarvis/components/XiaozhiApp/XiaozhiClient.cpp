@@ -582,8 +582,30 @@ private:
         {
             cJSON *req = cJSON_CreateObject();
             cJSON_AddStringToObject(req, "model", s.model.c_str());
-            cJSON_AddNumberToObject(req, "max_tokens", 150);
+            cJSON_AddNumberToObject(req, "max_tokens", s.tools.empty() ? 150 : 250);
             cJSON_AddBoolToObject(req, "stream", false);
+            // Open WebUI tools (e.g. jarvis_agenda -> n8n -> Google Calendar). Over the API
+            // Open WebUI only runs tools listed in tool_ids; "legacy" = one prompt-based tool
+            // round whose result comes back in this same (non-streaming) answer.
+            if (!s.tools.empty()) {
+                cJSON *ids = cJSON_AddArrayToObject(req, "tool_ids");
+                size_t pos = 0;
+                while (pos <= s.tools.size()) {
+                    size_t comma = s.tools.find(',', pos);
+                    if (comma == std::string::npos) {
+                        comma = s.tools.size();
+                    }
+                    std::string id = s.tools.substr(pos, comma - pos);
+                    while (!id.empty() && id.front() == ' ') id.erase(0, 1);
+                    while (!id.empty() && id.back() == ' ') id.pop_back();
+                    if (!id.empty()) {
+                        cJSON_AddItemToArray(ids, cJSON_CreateString(id.c_str()));
+                    }
+                    pos = comma + 1;
+                }
+                cJSON *params = cJSON_AddObjectToObject(req, "params");
+                cJSON_AddStringToObject(params, "function_calling", "legacy");
+            }
             cJSON *kw = cJSON_AddObjectToObject(req, "chat_template_kwargs");
             cJSON_AddBoolToObject(kw, "enable_thinking", false);
             cJSON *msgs = cJSON_AddArrayToObject(req, "messages");
@@ -595,8 +617,16 @@ private:
             };
             // Today's date and the user's agenda, so "what do I have today?" works.
             std::string agenda_ctx = jarvis::agenda::assistantContext();
-            addMsg("system", agenda_ctx.empty() ? s.system_prompt
-                                                : s.system_prompt + "\n\n" + agenda_ctx);
+            std::string system = agenda_ctx.empty() ? s.system_prompt
+                                                    : s.system_prompt + "\n\n" + agenda_ctx;
+            if (s.tools.find("agenda") != std::string::npos) {
+                system += "\n\nPer saber què hi ha a l'agenda en dates concretes fes servir consulta_agenda. "
+                          "Per afegir un esdeveniment fes servir proposa_esdeveniment, llegeix el resum, "
+                          "pregunta si el confirmo i acaba la resposta exactament amb [CONFIRMA id]. "
+                          "Si al missatge següent dic que sí, crida confirma_esdeveniment amb aquell id. "
+                          "No diguis mai que un esdeveniment està creat si l'eina no ho ha confirmat.";
+            }
+            addMsg("system", system);
             for (auto &h : _history) {
                 addMsg(h.first.c_str(), h.second);
             }
@@ -646,8 +676,20 @@ private:
             fail("El model no ha respost");
             return;
         }
+        // The history keeps "[CONFIRMA id]" (the next turn needs the id), but it is
+        // neither shown nor spoken.
         _history.emplace_back("user", text);
         _history.emplace_back("assistant", answer);
+        for (size_t at = answer.find("[CONFIRMA"); at != std::string::npos; at = answer.find("[CONFIRMA")) {
+            size_t end = answer.find(']', at);
+            answer.erase(at, end == std::string::npos ? std::string::npos : end + 1 - at);
+        }
+        while (!answer.empty() && answer.back() == ' ') {
+            answer.pop_back();
+        }
+        if (answer.empty()) {
+            answer = "Ho confirmes?";
+        }
         while (_history.size() > HISTORY_TURNS * 2) {
             _history.erase(_history.begin());
         }

@@ -23,12 +23,13 @@ struct Settings {
     std::string ics_url;      // Google Calendar private iCal address (secret)
     std::string eap_user;     // user name for a company (WPA2-Enterprise) Wi-Fi
     std::string name;         // assistant name shown on screen (default Jarvis)
+    std::string tools;        // Open WebUI tool IDs, comma separated (e.g. jarvis_agenda); empty = none
 };
 
 // Reads the current settings (defaults filled in for empty fields).
 Settings load();
 
-// Saves one field. Keys: "url", "key", "model", "lang", "prompt", "voice", "tts_model", "ics", "eap_user", "name".
+// Saves one field. Keys: "url", "key", "model", "lang", "prompt", "voice", "tts_model", "ics", "eap_user", "name", "tools".
 bool saveField(const char *field, const std::string &value);
 
 // true when URL and API key are set.
