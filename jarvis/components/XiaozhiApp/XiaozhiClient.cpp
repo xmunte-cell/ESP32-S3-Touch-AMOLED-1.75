@@ -65,11 +65,11 @@ constexpr size_t TAIL_ROOM = 128;   // multipart trailer goes after it
 // at least VAD_RMS_MIN), so a noisy room does not keep the board listening.
 constexpr int VAD_RMS_MIN = 350;
 constexpr int VAD_NOISE_START_MAX = 400;
-constexpr int VAD_SILENCE_MS = 1100;
+constexpr int VAD_SILENCE_MS = 1800;   // pauses inside a sentence ("dilluns... a les deu") must not end it
 constexpr int VAD_IGNORE_START_MS = 300;    // tap noise / beep right after the start
 constexpr int VAD_MIN_SPEECH_MS = 180;      // a click is not speech
 constexpr int NO_SPEECH_TIMEOUT_MS = 8000;   // nobody talks -> end the conversation
-constexpr int MAX_LISTEN_MS = 12000;         // stop and send whatever was said
+constexpr int MAX_LISTEN_MS = 15000;         // stop and send whatever was said
 constexpr int HISTORY_TURNS = 6;
 
 constexpr size_t MAX_TEXT_RESPONSE = 64 * 1024;
@@ -624,6 +624,7 @@ private:
                           "Per afegir un esdeveniment fes servir proposa_esdeveniment, llegeix el resum, "
                           "pregunta si el confirmo i acaba la resposta exactament amb [CONFIRMA id]. "
                           "Si al missatge següent dic que sí, crida confirma_esdeveniment amb aquell id. "
+                          "No inventis mai el títol, el dia ni l'hora: si no els he dit, pregunta'ls. "
                           "No diguis mai que un esdeveniment està creat si l'eina no ho ha confirmat.";
             }
             addMsg("system", system);
