@@ -1,7 +1,7 @@
 """
 title: Jarvis Agenda
 author: Jarvis
-version: 0.3.0
+version: 0.4.0
 description: Consulta i crea esdeveniments al Google Calendar a través d'n8n, sempre amb confirmació.
 """
 
@@ -78,6 +78,7 @@ class Tools:
         Prepara un esdeveniment nou però NO el crea. Retorna un id i un resum.
         Després llegeix el resum a l'usuari, pregunta si el confirma i acaba la resposta
         exactament amb [CONFIRMA id], posant-hi l'id retornat (per exemple [CONFIRMA k3x9qa]).
+        La confirmació la fa el sistema sol quan l'usuari diu que sí: no hi ha cap funció per confirmar.
         Calcula la data a partir de la data d'avui del missatge de sistema (any actual, mai un any passat).
         No inventis el títol, el dia ni l'hora: si en falta algun, pregunta-ho abans de cridar aquesta funció.
         :param titol: títol curt de l'esdeveniment (màxim 60 caràcters)
@@ -97,13 +98,3 @@ class Tools:
                 "durada_min": durada_min,
             }
         )
-
-    def confirma_esdeveniment(self, id: str) -> str:
-        """
-        Crea de veritat l'esdeveniment proposat abans amb proposa_esdeveniment.
-        Crida-la sempre que l'assistent hagi acabat el missatge anterior amb [CONFIRMA id] i l'usuari
-        respongui que sí ("sí", "d'acord", "endavant", "confirma", "perfecte", "vale").
-        Si diu que no, o parla d'una altra cosa, no la cridis.
-        :param id: l'id que va retornar proposa_esdeveniment (el que surt a [CONFIRMA id])
-        """
-        return self._crida({"accio": "confirma", "id": id})
