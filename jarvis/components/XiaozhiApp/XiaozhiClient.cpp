@@ -648,7 +648,11 @@ private:
         }
         emitText(TextRole::User, text);
 
-        const int goodbye = goodbyeKind(text, s.name);
+        int goodbye = goodbyeKind(text, s.name);
+        if (goodbye == 2 && !_history.empty() &&
+                _history.back().second.find("[CONFIRMA") != std::string::npos) {
+            goodbye = 1;  // "d'acord, gràcies" to a proposal: confirm it first, then close
+        }
         if (goodbye == 2) {
             ESP_LOGI(TAG, "Goodbye word: ending the conversation");
             const std::string bye = "De res!";
@@ -664,6 +668,34 @@ private:
                 _cb.onServerGoodbye();
             }
             return;
+        }
+
+        // A "yes" right after a proposal ("... [CONFIRMA id]") is spelled out for the
+        // model, so Open WebUI's tool selection does call confirma_esdeveniment.
+        std::string model_text = text;
+        if (!_history.empty() && _history.back().first == "assistant") {
+            const std::string &prev = _history.back().second;
+            size_t at = prev.rfind("[CONFIRMA");
+            if (at != std::string::npos) {
+                size_t end = prev.find(']', at);
+                std::string id = prev.substr(at + 9, end == std::string::npos ? std::string::npos : end - at - 9);
+                while (!id.empty() && id.front() == ' ') id.erase(0, 1);
+                while (!id.empty() && id.back() == ' ') id.pop_back();
+                std::string w = normalizeWords(text) + " ";
+                static const char *yes[] = {"si ", "sii ", "d acord", "confirma", "confirmo", "endavant",
+                                            "vale", "val ", "ok ", "okay", "correcte", "perfecte", "fes ho",
+                                            "crea ho", "apunta ho", "es clar", "clar "};
+                static const char *no[] = {"no ", "cancel", "deixa ho", "millor no", "espera"};
+                bool is_no = false, is_yes = false;
+                for (const char *n : no) is_no |= w.rfind(n, 0) == 0;
+                for (const char *y : yes) is_yes |= w.rfind(y, 0) == 0;
+                if (!id.empty() && is_yes && !is_no) {
+                    model_text = text + " (Confirmat: crida ara confirma_esdeveniment amb id " + id + ".)";
+                    ESP_LOGI(TAG, "Confirmation of proposal %s", id.c_str());
+                } else if (is_no) {
+                    model_text = text + " (No el creïs: no cridis confirma_esdeveniment.)";
+                }
+            }
         }
 
         // ---- 2. Chat ----
@@ -720,7 +752,7 @@ private:
             for (auto &h : _history) {
                 addMsg(h.first.c_str(), h.second);
             }
-            addMsg("user", text);
+            addMsg("user", model_text);
             char *payload = cJSON_PrintUnformatted(req);
             cJSON_Delete(req);
             if (!payload) {
@@ -768,7 +800,7 @@ private:
         }
         // The history keeps "[CONFIRMA id]" (the next turn needs the id), but it is
         // neither shown nor spoken.
-        _history.emplace_back("user", text);
+        _history.emplace_back("user", model_text);
         _history.emplace_back("assistant", answer);
         for (size_t at = answer.find("[CONFIRMA"); at != std::string::npos; at = answer.find("[CONFIRMA")) {
             size_t end = answer.find(']', at);
