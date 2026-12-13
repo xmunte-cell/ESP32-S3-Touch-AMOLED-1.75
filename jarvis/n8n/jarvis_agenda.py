@@ -1,9 +1,12 @@
 """
 title: Jarvis Agenda
 author: Jarvis
-version: 0.1.0
+version: 0.2.0
 description: Consulta i crea esdeveniments al Google Calendar a través d'n8n, sempre amb confirmació.
 """
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import requests
 from pydantic import BaseModel, Field
@@ -23,6 +26,24 @@ class Tools:
 
     def __init__(self):
         self.valves = self.Valves()
+
+    def _avui(self) -> str:
+        dies = ["dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte", "diumenge"]
+        ara = datetime.now(ZoneInfo("Europe/Madrid"))
+        return f"{dies[ara.weekday()]} {ara.strftime('%Y-%m-%d')}, {ara.strftime('%H:%M')}"
+
+    def _data_passada(self, data: str) -> str:
+        """Retorna un error si la data (AAAA-MM-DD) ja ha passat; si no, cadena buida."""
+        try:
+            d = datetime.strptime(data, "%Y-%m-%d").date()
+        except ValueError:
+            return f"Error: la data ha de ser AAAA-MM-DD. Avui és {self._avui()}."
+        if d < datetime.now(ZoneInfo("Europe/Madrid")).date():
+            return (
+                f"Error: {data} ja ha passat. Avui és {self._avui()}. "
+                "Torna a calcular la data amb l'any correcte i torna a cridar la funció."
+            )
+        return ""
 
     def _crida(self, cos: dict) -> str:
         if not self.valves.N8N_TOKEN:
@@ -44,6 +65,7 @@ class Tools:
         """
         Retorna els esdeveniments de l'agenda de l'usuari entre dues dates, totes dues incloses.
         Fes-la servir per a qualsevol pregunta sobre l'agenda, per exemple "què tinc demà?".
+        Calcula les dates a partir de la data d'avui del missatge de sistema (any actual).
         :param des_de: primer dia, en format AAAA-MM-DD
         :param fins_a: últim dia, en format AAAA-MM-DD (com a molt 31 dies després de des_de)
         """
@@ -56,12 +78,16 @@ class Tools:
         Prepara un esdeveniment nou però NO el crea. Retorna un id i un resum.
         Després llegeix el resum a l'usuari, pregunta si el confirma i acaba la resposta
         exactament amb [CONFIRMA id], posant-hi l'id retornat (per exemple [CONFIRMA k3x9qa]).
-        Si falta el títol, el dia o l'hora, pregunta-ho abans de cridar aquesta funció.
+        Calcula la data a partir de la data d'avui del missatge de sistema (any actual, mai un any passat).
+        No inventis el títol, el dia ni l'hora: si en falta algun, pregunta-ho abans de cridar aquesta funció.
         :param titol: títol curt de l'esdeveniment (màxim 60 caràcters)
         :param data: dia, en format AAAA-MM-DD
         :param hora: hora d'inici, en format HH:MM de 24 hores
         :param durada_min: durada en minuts; si l'usuari no la diu, 60
         """
+        error = self._data_passada(data)
+        if error:
+            return error
         return self._crida(
             {
                 "accio": "proposa",
