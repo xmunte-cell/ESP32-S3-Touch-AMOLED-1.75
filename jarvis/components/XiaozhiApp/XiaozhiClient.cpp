@@ -72,6 +72,77 @@ constexpr int NO_SPEECH_TIMEOUT_MS = 8000;   // nobody talks -> end the conversa
 constexpr int MAX_LISTEN_MS = 15000;         // stop and send whatever was said
 constexpr int HISTORY_TURNS = 6;
 
+// "gràcies" closes the conversation: alone it is just a goodbye, at the end of a
+// request ("... a les deu, gràcies") the request is answered and then it closes.
+std::string normalizeWords(const std::string &in)
+{
+    std::string out;
+    for (size_t i = 0; i < in.size(); i++) {
+        unsigned char c = in[i];
+        if (c == 0xC3 && i + 1 < in.size()) {          // à/À, é/É, è, í, ò, ó, ú -> plain vowel
+            unsigned char n = in[++i] | 0x20;
+            const char *map = nullptr;
+            switch (n) {
+            case 0xa0: case 0xa1: map = "a"; break;
+            case 0xa8: case 0xa9: map = "e"; break;
+            case 0xad: case 0xaf: map = "i"; break;
+            case 0xb2: case 0xb3: map = "o"; break;
+            case 0xba: case 0xbc: map = "u"; break;
+            case 0xa7: map = "c"; break;
+            }
+            if (map) {
+                out += map;
+            }
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') {
+            c = c - 'A' + 'a';
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            out += (char)c;
+        } else if (!out.empty() && out.back() != ' ') {
+            out += ' ';
+        }
+    }
+    while (!out.empty() && out.back() == ' ') {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool endsWith(const std::string &s, const std::string &tail)
+{
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0 &&
+           (s.size() == tail.size() || s[s.size() - tail.size() - 1] == ' ');
+}
+
+// 0 = normal, 1 = request + "gràcies" (answer, then close), 2 = only a goodbye (close now)
+int goodbyeKind(const std::string &text, const std::string &name)
+{
+    std::string w = normalizeWords(text);
+    std::string n = normalizeWords(name);
+    if (!n.empty() && endsWith(w, n)) {
+        w.erase(w.size() - n.size());
+        while (!w.empty() && w.back() == ' ') w.pop_back();
+    }
+    if (endsWith(w, "jarvis")) {
+        w.erase(w.size() - 6);
+        while (!w.empty() && w.back() == ' ') w.pop_back();
+    }
+    static const char *only[] = {"gracies", "moltes gracies", "merci", "prou", "adeu", "res mes",
+                                 "ja esta", "gracies res mes", "d acord gracies", "molt be gracies",
+                                 "perfecte gracies", "vale gracies", "ok gracies"};
+    for (const char *o : only) {
+        if (w == o) {
+            return 2;
+        }
+    }
+    if (endsWith(w, "gracies") || endsWith(w, "merci")) {
+        return 1;
+    }
+    return 0;
+}
+
 constexpr size_t MAX_TEXT_RESPONSE = 64 * 1024;
 constexpr size_t MAX_TTS_RESPONSE = 3 * 1024 * 1024;
 
@@ -577,6 +648,24 @@ private:
         }
         emitText(TextRole::User, text);
 
+        const int goodbye = goodbyeKind(text, s.name);
+        if (goodbye == 2) {
+            ESP_LOGI(TAG, "Goodbye word: ending the conversation");
+            const std::string bye = "De res!";
+            emitTts(TtsState::Start);
+            emitTts(TtsState::SentenceStart, bye);
+            emitText(TextRole::Assistant, bye);
+            if (s.tts_voice.empty() || !speak(s, bye)) {
+                vTaskDelay(pdMS_TO_TICKS(1200));
+            }
+            emitTts(TtsState::Stop);
+            _history.clear();
+            if (_cb.onServerGoodbye) {
+                _cb.onServerGoodbye();
+            }
+            return;
+        }
+
         // ---- 2. Chat ----
         std::string answer;
         {
@@ -720,6 +809,10 @@ private:
             }
         }
         emitTts(TtsState::Stop);
+        if (goodbye == 1 && _cb.onServerGoodbye) {
+            ESP_LOGI(TAG, "Request ended with a goodbye word: ending the conversation");
+            _cb.onServerGoodbye();
+        }
     }
 
     // Asks Open WebUI for a WAV and streams it to the app as Opus packets.
