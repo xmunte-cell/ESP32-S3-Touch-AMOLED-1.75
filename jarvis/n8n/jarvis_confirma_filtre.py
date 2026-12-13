@@ -1,7 +1,7 @@
 """
 title: Jarvis Confirma
 author: Jarvis
-version: 0.1.0
+version: 0.2.0
 description: Quan l'usuari diu "sí" a una proposta [CONFIRMA id], crea l'esdeveniment a n8n directament, sense dependre que el model cridi l'eina.
 """
 
@@ -47,17 +47,19 @@ class Filter:
     def __init__(self):
         self.valves = self.Valves()
 
-    def inlet(self, body: dict, __user__: dict = None) -> dict:
+    async def inlet(self, body: dict, __user__: dict = None, __event_emitter__=None) -> dict:
         msgs = body.get("messages") or []
         if len(msgs) < 2 or msgs[-1].get("role") != "user":
             return body
         anterior = next((m for m in reversed(msgs[:-1]) if m.get("role") == "assistant"), None)
         if not anterior:
             return body
-        ids = re.findall(r"\[CONFIRMA\s+([A-Za-z0-9]+)\s*\]", _text(anterior.get("content")))
-        if not ids:
+        text_anterior = _text(anterior.get("content"))
+        ids = re.findall(r"CONFIRMA\W{0,3}([A-Za-z0-9]{4,10})\b", text_anterior)
+        # Sense etiqueta però amb una pregunta de confirmació: n8n agafa la proposta pendent més recent.
+        if not ids and not re.search(r"confirm", text_anterior, re.I):
             return body
-        ident = ids[-1].lower()
+        ident = ids[-1].lower() if ids else ""
         original = _text(msgs[-1].get("content"))
         # La placa hi afegeix una nota entre parèntesis: aquí ja no cal.
         paraules = re.sub(r"\s*\((Confirmat|No el cre).*\)\s*$", "", original, flags=re.S).strip()
@@ -66,9 +68,14 @@ class Filter:
         if _comenca(w, NO):
             nota = "(L'usuari NO vol crear l'esdeveniment. No el creïs i no cridis cap eina; digues que d'acord.)"
         elif _comenca(w, SI):
+            if __event_emitter__:
+                await __event_emitter__({"type": "status", "data": {"description": "Creant l'esdeveniment a l'agenda...", "done": False}})
             resultat = self._confirma(ident)
+            if __event_emitter__:
+                ok = '"ok":true' in resultat.replace(" ", "")
+                await __event_emitter__({"type": "status", "data": {"description": "Esdeveniment creat" if ok else "No s'ha pogut crear l'esdeveniment", "done": True}})
             nota = (
-                f"(Ja s'ha intentat crear l'esdeveniment proposat ({ident}). Resultat del calendari: {resultat} "
+                f"(Ja s'ha intentat crear l'esdeveniment proposat. Resultat del calendari: {resultat} "
                 "Explica-ho a l'usuari en una frase. Si el resultat diu ok true, digues que ja és a l'agenda; "
                 "si diu error, explica l'error. No cridis cap eina.)"
             )
